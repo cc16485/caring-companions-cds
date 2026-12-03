@@ -17,6 +17,10 @@
 // back here) or longer than 8 hours is treated like a no clock-out: not paid until fixed, and the consumer gets a text
 // asking for the real hours worked on the EVV form. Her rule too: nobody stays clocked in more than 8 hours, so a
 // shift with no clock out is texted once it has been open more than 8 hours (was 12).
+// HER RULE 2026-12-02 (replaces the 8-hour part above): "YES BILL when it is over 8 hours if they clocked in and out and
+// we paid for it - we just dont want to have a 24 hour shift because someone forgot to clock out and clocked out the
+// next day." So a same-day shift over 8 hours with a real clock out is paid and billed: no text. Only a shift clocked
+// out the NEXT day (across midnight) gets the long-shift text.
 //
 // Rules:
 //  - a shift with no clock out counts once it has been open more than 8 hours
@@ -70,8 +74,8 @@ export function joinSplits(shifts) {
   return out;
 }
 const hoursOf = s => (Date.parse(s.clockOut + 'Z') - Date.parse(s.clockIn + 'Z')) / 36e5;
-// A finished shift that needs the long-shift text: across midnight, or longer than LONG_HOURS.
-export const isLong = s => !!(s && s.clockOut && (s.clockOut.slice(0, 10) !== s.clockIn.slice(0, 10) || hoursOf(s) > LONG_HOURS));
+// A finished shift that needs the long-shift text: clocked out the next day (across midnight). Same-day long shifts are paid.
+export const isLong = s => !!(s && s.clockOut && s.clockOut.slice(0, 10) !== s.clockIn.slice(0, 10));   // across midnight only (HER RULE 2026-12-02)
 
 // Central time parts for a UTC ms
 export function chi(ms) {
@@ -97,7 +101,7 @@ export function texts(s) {
     const h = Math.round(hoursOf(s) * 4) / 4, sameDay = s.clockOut.slice(0, 10) === s.clockIn.slice(0, 10);
     const until = timeOf(s.clockOut) + (sameDay ? '' : ' on ' + dayOf(s.clockOut));
     return {
-      consumer: `Caring Companions CDS: ${s.attendantName ? s.attendantName + "'s" : 'The'} shift with you on ${day} was clocked in from ${time} to ${until} (${h} hours). Shifts over 8 hours or overnight aren't paid until we know the real hours worked. Send them on the EVV form by ${due} at midnight: ${s.link || FORM}`,
+      consumer: `Caring Companions CDS: ${s.attendantName ? s.attendantName + "'s" : 'The'} shift with you on ${day} was clocked in from ${time} to ${until} (${h} hours). Shifts clocked out the next day aren't paid until we know the real hours worked. Send them on the EVV form by ${due} at midnight: ${s.link || FORM}`,
     };
   }
   return {
@@ -174,7 +178,7 @@ export function createOpenShiftTexts(deps) {
     const P = plan({ authLogs, consumers, attendants, marks, nowMs: t });
     const sum = { ok: true, live, shifts: P.due.length, sent: 0, practice: 0, missing: 0, failed: 0 };
     // Shifts the newest email shows clocked out: their form links close (fixed in WellSky some other way).
-    // A shift that was clocked out but ran overnight or over 8 hours still needs the form: its link stays open.
+    // A shift that was clocked out the next day (overnight) still needs the form: its link stays open.
     if (deps.fixes) sum.closed = await deps.fixes.closeFixed(joinSplits(authLogs.shifts || []).filter(x => x.clockOut && !isLong(x)).map(keyOf));
     for (const d of P.due) {
       const rec = { at: new Date(t).toISOString(), kind: d.kind, clockIn: d.clockIn, clockOut: d.clockOut || undefined, consumer: d.consumerName, attendant: d.attendantName, live, to: [] };
