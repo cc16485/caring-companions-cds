@@ -1,5 +1,5 @@
 // cds-open-shifts (2026-11-17): texts the consumer (only; the consumer is the boss) once when a WellSky shift was
-// clocked in and never clocked out (8 hours), or ran overnight or over 8 hours (her rule 2026-11-17: treated like a
+// clocked in and never clocked out (8 hours), or was clocked out the next day (her rule 2026-12-02; same-day long shifts are paid) (treated like a
 // no clock-out), so they can send the EVV form with the real hours. Logic: _shared/office/open-shift-texts.js.
 // Called hourly by the schedule (header x-cron-secret = CDS_JOB_SECRET). Sends only when switch
 // open_shift_texts is on; while off, the texts are saved as practice and nobody gets one.
