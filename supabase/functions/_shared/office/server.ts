@@ -108,11 +108,13 @@ export const leadForms = createLeadForms({
       const j = await r.json().catch(() => ({}));
       if (!r.ok) throw new Error('GoHighLevel tag ' + r.status + ': ' + (j.message || ''));
     },
-    // Blank name or town only: firstName, lastName and city are the only keys ever sent.
-    async fill(id: string, f: { firstName?: string; lastName?: string; city?: string }) {
+    // Blank name or town, and the custom field "Counties they will work" (made 2026-12-07 for the
+    // Directory Attendants list): the only things ever sent.
+    async fill(id: string, f: { firstName?: string; lastName?: string; city?: string; counties?: string }) {
       cdsOnly();
-      const body: Record<string, string> = {};
+      const body: Record<string, unknown> = {};
       for (const k of ['firstName', 'lastName', 'city'] as const) if (f[k]) body[k] = String(f[k]).slice(0, 100);
+      if (f.counties) body.customFields = [{ key: 'counties_they_will_work', field_value: String(f.counties).slice(0, 400) }];
       if (!Object.keys(body).length) return;
       const r = await fetch(GHL + '/contacts/' + encodeURIComponent(id), { method: 'PUT', body: JSON.stringify(body), headers: ghlHeaders() });
       const j = await r.json().catch(() => ({}));

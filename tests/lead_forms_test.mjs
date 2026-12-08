@@ -99,7 +99,7 @@ NOW += 120000;
 r = await job.run();
 eq([r.cgCreated, r.leadsAdded, r.notesAdded, r.notesFailed], [2, 2, 4, 0], 'live run ' + JSON.stringify(r));
 eq(tagged, [['c-new-1', 'directory caregiver'], ['c-new-2', 'directory caregiver']], 'both new caregivers tagged for the Directory Caregivers list');
-eq(filled, [['c-new-1', { city: 'Ozark' }]], 'a new contact gets only their town (made with name and phone); Nate has no town');
+eq(filled, [['c-new-1', { city: 'Ozark', counties: 'Christian' }]], 'a new contact gets their town and counties (made with name and phone); Nate has neither');
 eq(created, [{ firstName: 'Cara', lastName: 'Giver', phone: '+14175550303' }, { firstName: 'Nate', phone: '+14175550404' }], 'caregivers added with name and phone only; the office one is left alone');
 const copies = (await pg.query(`select from_kind, first_name, last_name, phone, email, form_name, ghl_contact_id, alert_at is not null alerted from site_leads where from_kind is not null order by from_kind`)).rows;
 eq(copies.map(c => [c.from_kind, c.first_name, c.phone, c.form_name, c.ghl_contact_id, c.alerted]), [
@@ -121,12 +121,12 @@ eq(tagged.length, 2, 'next run: nobody tagged twice');
 
 // a caregiver whose number already called in: found, tagged, blank name and town filled, nothing overwritten
 book.push({ id: 'c-caller', phone: '+14175550707' }, { id: 'c-named', firstName: 'Already', phone: '+14175550808', city: 'Ozark' });
-await pg.query(`insert into attendant_pool (agency_id, first_name, last_name, phone, city, email, source) values ($1,'Celia','Smith','417-555-0707','Joplin','celia@x.com','findcdscaregivers.com')`, [A]);
+await pg.query(`insert into attendant_pool (agency_id, first_name, last_name, phone, city, email, counties, source) values ($1,'Celia','Smith','417-555-0707','Joplin','celia@x.com','["Jasper","Newton"]'::jsonb,'findcdscaregivers.com')`, [A]);
 await pg.query(`insert into attendant_pool (agency_id, first_name, last_name, phone, city, source) values ($1,'Other','Name','417-555-0808','Nixa','findcdscaregivers.com')`, [A]);
 NOW += 120000; r = await job.run();
 eq(r.cgFound, 2, 'both found by phone');
 eq(tagged.slice(2), [['c-caller', 'directory caregiver'], ['c-named', 'directory caregiver']], 'found caregivers tagged');
-eq(filled.slice(1), [['c-caller', { firstName: 'Celia', lastName: 'Smith', city: 'Joplin' }]], 'blank name and town filled; a named contact left as it is; email never sent');
+eq(filled.slice(1), [['c-caller', { firstName: 'Celia', lastName: 'Smith', city: 'Joplin', counties: 'Jasper, Newton' }]], 'blank name and town filled; a named contact left as it is; email never sent');
 eq(r.cgTagged, 2, 'run counts the tagged');
 
 // a tag that fails never unlinks the caregiver and is listed in errors

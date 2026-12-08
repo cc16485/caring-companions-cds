@@ -114,7 +114,7 @@ export const DIRECTORY_TAG = 'directory caregiver';
 
 // deps: { db: { query(text, params) -> { rows } }, now?: () => ms,
 //         ghl: { search(query), create(body) -> id, get(id) -> contact|null, note(id, body),
-//                tag(id) adds DIRECTORY_TAG and nothing else, fill(id, { firstName?, lastName?, city? }) } }
+//                tag(id) adds DIRECTORY_TAG and nothing else, fill(id, { firstName?, lastName?, city?, counties? }) } }
 export function createLeadForms(deps) {
   const now = () => (deps.now ? deps.now() : Date.now());
   const q = async (t, p) => (await deps.db.query(t, p)).rows;
@@ -195,6 +195,9 @@ export function createLeadForms(deps) {
         if (clean(r.last_name)) fill.lastName = clean(r.last_name);
       }
       if (!clean(c.city) && clean(r.city)) fill.city = clean(r.city);
+      // "Counties they will work" is written only by this job, from the sign-up, so it is always kept current.
+      const counties = (Array.isArray(r.counties) ? r.counties : []).map(clean).filter(Boolean);
+      if (counties.length) fill.counties = counties.length >= 27 ? 'All 27 counties' : counties.join(', ');
       if (Object.keys(fill).length) await deps.ghl.fill(id, fill);
       sum.cgTagged++;
     } catch (e) { sum.errors.push('directory tag ' + r.id + ': ' + err(e)); }
