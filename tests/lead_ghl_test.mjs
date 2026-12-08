@@ -117,7 +117,9 @@ ok(m.text.includes('1 lead could not be added to GoHighLevel') && m.text.include
 
 // no tag word anywhere in the code that talks to GoHighLevel
 const src = readFileSync(ROOT + '/supabase/functions/_shared/office/lead-ghl.js', 'utf8') + readFileSync(ROOT + '/supabase/functions/_shared/office/server.ts', 'utf8');
-ok(!/tags\s*:/.test(src.replace(/\/\/.*$/gm, '')), 'no "tags:" is ever built in the GoHighLevel code');
+ok(!/tags\s*:/.test(src.replace(/\/\/.*$/gm, '').replace('tags: [DIRECTORY_TAG]', '')), 'no "tags:" is ever built in the GoHighLevel code, except the one directory tag');
+ok((src.replace(/\/\/.*$/gm, '').match(/tags\s*:/g) || []).length === 1 && src.includes('JSON.stringify({ tags: [DIRECTORY_TAG] })'), 'the only tags built are [DIRECTORY_TAG], in ghl.tag');
+ok(!G.WORKFLOW_TAGS.includes('directory caregiver'), 'the directory tag starts no workflow');
 ok(!/[—–]/.test(m.text), 'no em dashes');
 
 console.log(`\n${pass} passed, ${failN} failed`);

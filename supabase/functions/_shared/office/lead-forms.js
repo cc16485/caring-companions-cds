@@ -14,6 +14,8 @@
 //      picks them up. Marked as alerted: they already had their own alert or task.
 //   4. One note on each GoHighLevel contact: the form, the day, the answers. A note is not a tag or
 //      a custom field; none of the 28 CDS workflows read 2026-10-20 starts on a note.
+// Since 2026-12-07 part 2 also tags each caregiver's contact DIRECTORY_TAG (her yes) and fills a
+// blank name or town from the sign-up. That tag is the only one this job ever adds.
 // Parts 2 to 4 need setting lead_forms.live; in practice they only count what they would do.
 // No em dashes in anything a person reads (her rule).
 import { AGENCY_ID } from './lead-alerts.js';
@@ -106,8 +108,13 @@ export function noteText(name, at, answers) {
     .concat(answers.map(([k, v]) => k + ': ' + v)).join('\n').slice(0, 4000);
 }
 
+// The one tag this job puts on a contact: caregiver sign-ups, for the GoHighLevel smart list
+// "Directory Caregivers". Checked 2026-12-07: no CDS workflow is triggered by it.
+export const DIRECTORY_TAG = 'directory caregiver';
+
 // deps: { db: { query(text, params) -> { rows } }, now?: () => ms,
-//         ghl: { search(query), create(body) -> id, get(id) -> contact|null, note(id, body) } }
+//         ghl: { search(query), create(body) -> id, get(id) -> contact|null, note(id, body),
+//                tag(id) adds DIRECTORY_TAG and nothing else, fill(id, { firstName?, lastName?, city? }) } }
 export function createLeadForms(deps) {
   const now = () => (deps.now ? deps.now() : Date.now());
   const q = async (t, p) => (await deps.db.query(t, p)).rows;
@@ -153,13 +160,44 @@ export function createLeadForms(deps) {
         const body = checkBody(contactBody(r));
         if (!body.phone && !body.email) { await mark('skipped: no phone or email'); sum.cgSkipped++; continue; }
         const hits = await find(r);
-        if (hits.length === 1) { await mark('found', String(hits[0].id)); sum.cgFound++; continue; }
+        if (hits.length === 1) {
+          await mark('found', String(hits[0].id)); sum.cgFound++;
+          if (live) await onDirectory(String(hits[0].id), r, hits[0], sum);
+          continue;
+        }
         if (hits.length > 1) { await mark('several matches, not linked'); sum.cgSeveral++; continue; }
         if (!live) { await mark('practice: would create'); sum.cgPractice++; continue; }
-        try { await mark('created', String(await deps.ghl.create(body))); sum.cgCreated++; }
-        catch (e) { if (e && e.contactId) { await mark('found', String(e.contactId)); sum.cgFound++; } else throw e; }
+        let id;
+        try { id = String(await deps.ghl.create(body)); await mark('created', id); sum.cgCreated++; }
+        catch (e) {
+          if (!(e && e.contactId)) throw e;
+          id = String(e.contactId); await mark('found', id); sum.cgFound++;
+          await onDirectory(id, r, null, sum);
+          continue;
+        }
+        await onDirectory(id, r, body, sum);
       } catch (e) { await mark('failed: ' + err(e)); sum.cgFailed++; }
     }
+  }
+
+  // A caregiver sign-up's contact goes on the "Directory Caregivers" smart list (tag DIRECTORY_TAG,
+  // her yes 2026-12-07; no CDS workflow starts on it). A contact found by phone often came from a call
+  // and has no name: the sign-up's name and town fill the blanks only, never over what is there, and
+  // never the email (GoHighLevel refuses an email another contact already has). A miss here never
+  // unlinks the caregiver; it is listed in the run's errors.
+  async function onDirectory(id, r, known, sum) {
+    try {
+      await deps.ghl.tag(id);
+      const c = known || (await deps.ghl.get(id)) || {};
+      const fill = {};
+      if (!clean(c.firstName) && !clean(c.lastName) && (clean(r.first_name) || clean(r.last_name))) {
+        if (clean(r.first_name)) fill.firstName = clean(r.first_name);
+        if (clean(r.last_name)) fill.lastName = clean(r.last_name);
+      }
+      if (!clean(c.city) && clean(r.city)) fill.city = clean(r.city);
+      if (Object.keys(fill).length) await deps.ghl.fill(id, fill);
+      sum.cgTagged++;
+    } catch (e) { sum.errors.push('directory tag ' + r.id + ': ' + err(e)); }
   }
 
   // 3. Families and caregivers with someone to care for, onto Leads.
@@ -231,7 +269,7 @@ export function createLeadForms(deps) {
   async function run({ limit = 20 } = {}) {
     const cfg = (await one(`select value from cds_match_settings where key='lead_forms'`)) || { value: { live: false } };
     const live = !!(cfg.value && cfg.value.live === true);
-    const sum = { ok: true, live, named: 0, cgFound: 0, cgCreated: 0, cgPractice: 0, cgSeveral: 0, cgSkipped: 0, cgFailed: 0,
+    const sum = { ok: true, live, named: 0, cgFound: 0, cgCreated: 0, cgPractice: 0, cgSeveral: 0, cgSkipped: 0, cgFailed: 0, cgTagged: 0,
       leadsAdded: 0, leadsWouldAdd: 0, leadsFailed: 0, notesAdded: 0, notesWould: 0, notesFailed: 0, errors: [] };
     sum.named = await names();
     await caregivers(live, sum, limit);
