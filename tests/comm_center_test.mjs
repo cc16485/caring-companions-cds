@@ -556,6 +556,12 @@ ok((await pg.query(`select value->'state'->>'last_error' e from cds_match_settin
   ok(!/sendMessage|\/conversations\/messages'/.test(readFileSync(ROOT + '/supabase/functions/cds-comms/index.ts', 'utf8')), 'the server function never sends');
   // The one POST before Deno.serve is the call note request to Claude (2026-10-29), not GoHighLevel.
   ok(!/method: 'POST'|method: "POST"/.test(readFileSync(ROOT + '/supabase/functions/cds-comms/index.ts', 'utf8').split('Deno.serve')[0].replace(/async function ai\([\s\S]*?\n}\n/, '')), 'it only reads GoHighLevel (no POST to it)');
+  // GoHighLevel Tasks (2026-12-07, ghl-tasks.js): every write goes through write(), and only to a contact's tasks
+  // or to make the one office contact. Never a message, a tag or a contact change.
+  const idx = readFileSync(ROOT + '/supabase/functions/cds-comms/index.ts', 'utf8');
+  const writes = [...idx.matchAll(/write\('(POST|PUT)', ([^,]+),/g)].map(m => m[1] + ' ' + m[2]);
+  ok(writes.length === 4 && writes.every(w => /\/tasks'/.test(w) || /\/tasks\/' \+ enc\(id\)/.test(w) || w === "POST '/contacts/'"), 'GoHighLevel writes are tasks and the one office contact only: ' + writes.join(' | '));
+  ok(!/\/tags|customFields|conversations\/messages/.test(idx.slice(idx.indexOf('async function write('), idx.indexOf('Deno.serve'))), 'the task writer sends no tags, fields or messages');
 }
 
 // ---------- confirm-once cards and Who is this? > their attendant (2026-11-05) ----------
