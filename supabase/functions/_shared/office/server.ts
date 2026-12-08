@@ -3,7 +3,7 @@
 import postgres from 'npm:postgres@3.4.4';
 import { createLeadAlerts } from './lead-alerts.js';
 import { createLeadGhl, checkBody } from './lead-ghl.js';
-import { createLeadForms, DIRECTORY_TAG } from './lead-forms.js';
+import { createLeadForms, DIRECTORY_TAG, CHECK_STATUSES } from './lead-forms.js';
 import { createStartAlert } from './start-alert.js';
 
 const env = (k: string) => Deno.env.get(k) ?? '';
@@ -119,6 +119,14 @@ export const leadForms = createLeadForms({
       const r = await fetch(GHL + '/contacts/' + encodeURIComponent(id), { method: 'PUT', body: JSON.stringify(body), headers: ghlHeaders() });
       const j = await r.json().catch(() => ({}));
       if (!r.ok) throw new Error('GoHighLevel contact update ' + r.status + ': ' + (j.message || ''));
+    },
+    // The "Background check" dropdown only, and only one of its four choices.
+    async checkStatus(id: string, status: string) {
+      cdsOnly();
+      if (!CHECK_STATUSES.includes(status)) throw new Error('Refused: not a Background check choice');
+      const r = await fetch(GHL + '/contacts/' + encodeURIComponent(id), { method: 'PUT', body: JSON.stringify({ customFields: [{ key: 'background_check', field_value: status }] }), headers: ghlHeaders() });
+      const j = await r.json().catch(() => ({}));
+      if (!r.ok) throw new Error('GoHighLevel background check ' + r.status + ': ' + (j.message || ''));
     },
   },
 });

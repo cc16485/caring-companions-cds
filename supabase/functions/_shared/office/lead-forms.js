@@ -20,7 +20,7 @@
 // No em dashes in anything a person reads (her rule).
 import { AGENCY_ID } from './lead-alerts.js';
 import { contactBody, checkBody } from './lead-ghl.js';
-import { PROGRAMS, RELATIONSHIPS } from '../match/rules.js';
+import { PROGRAMS, RELATIONSHIPS, screeningSummary } from '../match/rules.js';
 
 const ten = s => String(s ?? '').replace(/\D/g, '').slice(-10);
 const RETRY_MS = 60 * 60000, MAX_TRIES = 3;
@@ -112,9 +112,25 @@ export function noteText(name, at, answers) {
 // "Directory Caregivers". Checked 2026-12-07: no CDS workflow is triggered by it.
 export const DIRECTORY_TAG = 'directory caregiver';
 
+// The "Background check" dropdown on each directory caregiver's contact (her yes 2026-12-07), worked
+// out from the hub's screening record, which stays the record (proof files, private details).
+export const CHECK_STATUSES = ['Not started', 'In progress', 'Cleared', 'Needs review'];
+const CHECK_RANK = { 'Not started': 0, 'In progress': 1, 'Cleared': 2, 'Needs review': 3 };
+export function checkStatus(scr, checks) {
+  const sum = screeningSummary(scr, checks);
+  const review = scr && scr.finding_review;
+  if (sum.findings || ['gcw_needed', 'edl', 'not_moving'].includes(review)) return 'Needs review';
+  if (sum.eligible) return 'Cleared';
+  const s = scr || {};
+  const started = s.reg_needed_at || s.instructions_sent_at || s.reg_pending_at || s.reg_verified_at || s.screen_requested_at
+    || s.screen_result_at || (checks || []).length;
+  return started ? 'In progress' : 'Not started';
+}
+
 // deps: { db: { query(text, params) -> { rows } }, now?: () => ms,
 //         ghl: { search(query), create(body) -> id, get(id) -> contact|null, note(id, body),
-//                tag(id) adds DIRECTORY_TAG and nothing else, fill(id, { firstName?, lastName?, city?, counties? }) } }
+//                tag(id) adds DIRECTORY_TAG and nothing else, fill(id, { firstName?, lastName?, city?, counties? }),
+//                checkStatus(id, one of CHECK_STATUSES) } }
 export function createLeadForms(deps) {
   const now = () => (deps.now ? deps.now() : Date.now());
   const q = async (t, p) => (await deps.db.query(t, p)).rows;
@@ -178,6 +194,32 @@ export function createLeadForms(deps) {
         await onDirectory(id, r, body, sum);
       } catch (e) { await mark('failed: ' + err(e)); sum.cgFailed++; }
     }
+  }
+
+  // 2b. Each linked caregiver's "Background check" status, sent only when it changed. What was last sent
+  // is kept in cds_match_settings 'directory_check_status' ({ contactId: status }). Two sign-ups on one
+  // contact show the further-along status. Live only.
+  async function checks(live, sum) {
+    if (!live) return;
+    const rows = await q(`select p.id, p.ghl_contact_id, row_to_json(s) scr,
+        coalesce((select json_agg(k) from cds_screening_checks k where k.pool_id = p.id), '[]'::json) checks
+      from attendant_pool p left join cds_screening s on s.pool_id = p.id
+      where p.agency_id=$1 and not coalesce(p.archived,false) and p.ghl_contact_id is not null and coalesce(p.source,'') <> 'staff'`, [AGENCY_ID]);
+    const want = {};
+    for (const r of rows) {
+      const st = checkStatus(r.scr, typeof r.checks === 'string' ? JSON.parse(r.checks) : r.checks);
+      if (!want[r.ghl_contact_id] || CHECK_RANK[st] > CHECK_RANK[want[r.ghl_contact_id]]) want[r.ghl_contact_id] = st;
+    }
+    const cfg = await one(`select value from cds_match_settings where key='directory_check_status'`);
+    const sent = (cfg && cfg.value) || {};
+    let changed = false;
+    for (const [id, st] of Object.entries(want)) {
+      if (sent[id] === st) continue;
+      try { await deps.ghl.checkStatus(id, st); sent[id] = st; changed = true; sum.checksSent++; }
+      catch (e) { sum.errors.push('background check ' + id + ': ' + err(e)); }
+    }
+    if (changed) await q(`insert into cds_match_settings (key, value, updated_at, updated_by) values ('directory_check_status', $1::jsonb, now(), 'lead job')
+      on conflict (key) do update set value = excluded.value, updated_at = now(), updated_by = 'lead job'`, [JSON.stringify(sent)]);
   }
 
   // A caregiver sign-up's contact goes on the "Directory Caregivers" smart list (tag DIRECTORY_TAG,
@@ -272,10 +314,11 @@ export function createLeadForms(deps) {
   async function run({ limit = 20 } = {}) {
     const cfg = (await one(`select value from cds_match_settings where key='lead_forms'`)) || { value: { live: false } };
     const live = !!(cfg.value && cfg.value.live === true);
-    const sum = { ok: true, live, named: 0, cgFound: 0, cgCreated: 0, cgPractice: 0, cgSeveral: 0, cgSkipped: 0, cgFailed: 0, cgTagged: 0,
+    const sum = { ok: true, live, named: 0, cgFound: 0, cgCreated: 0, cgPractice: 0, cgSeveral: 0, cgSkipped: 0, cgFailed: 0, cgTagged: 0, checksSent: 0,
       leadsAdded: 0, leadsWouldAdd: 0, leadsFailed: 0, notesAdded: 0, notesWould: 0, notesFailed: 0, errors: [] };
     sum.named = await names();
     await caregivers(live, sum, limit);
+    await checks(live, sum);
     await toLeads(live, sum);
     await names();   // the copied rows already carry theirs; this is a no-op unless a form arrived meanwhile
     await notes(live, sum, limit);

@@ -61,10 +61,11 @@ eq(note, 'Filled out: caringcds.com: Home page on Mon, Oct 26, 2026.\nWho needs 
 // ---------- a fake GoHighLevel ----------
 let NOW = Date.parse('2026-10-31T15:00:00Z');
 const book = [{ id: 'c-fam', firstName: 'Fran', lastName: 'Family', phone: '+14175550101', email: 'fran@x.com' }, { id: 'c-web', phone: '+14175550202' }];
-const created = [], notes = [], gets = [], tagged = [], filled = []; let failNote = null;
+const created = [], notes = [], gets = [], tagged = [], filled = [], statuses = []; let failNote = null;
 const ghl = {
   async tag(id) { tagged.push([id, F.DIRECTORY_TAG]); },
   async fill(id, f) { filled.push([id, f]); },
+  async checkStatus(id, st) { statuses.push([id, st]); },
   async search(q) { return book.filter(c => String(c.phone || '').replace(/\D/g, '').endsWith(q) || String(c.email || '') === q); },
   async create(body) { G.checkBody(body); created.push(body); const id = 'c-new-' + created.length; book.push({ id, ...body }); return id; },
   async get(id) { gets.push(id); return book.find(c => c.id === id) || null; },
@@ -87,7 +88,7 @@ await pg.query(`insert into attendant_pool (agency_id, first_name, last_name, ph
 // PRACTICE
 let r = await job.run();
 eq([r.live, r.named, r.cgPractice, r.leadsWouldAdd, r.leadsAdded, r.notesWould, r.notesAdded], [false, 1, 2, 2, 0, 1, 0], 'practice run ' + JSON.stringify(r));
-eq([created.length, notes.length, tagged.length, filled.length], [0, 0, 0, 0], 'practice: nothing written to GoHighLevel');
+eq([created.length, notes.length, tagged.length, filled.length, statuses.length], [0, 0, 0, 0, 0], 'practice: nothing written to GoHighLevel');
 const w = (await pg.query(`select form_name, form_answers from site_leads where id=$1`, [web])).rows[0];
 eq(w.form_name, 'caringcds.com: Home page', 'practice still names the form for the hub');
 eq(w.form_answers, [['Who needs care', 'Yes, I need the care'], ['Medicaid', 'Yes, active Medicaid'], ['County', 'Greene']], 'and keeps its answers');
@@ -151,6 +152,30 @@ eq((await pg.query(`select ghl_note_status, ghl_note_tries from site_leads where
 const LA = await import(ROOT + '/supabase/functions/_shared/office/lead-alerts.js');
 const m = LA.morningEmail([], { ghlFailures: [{ name: 'Nate (caregiver)', why: 'form note: GoHighLevel note 500: down' }] }, NOW);
 ok(m.text.includes('Nate (caregiver) (form note: GoHighLevel note 500: down)'), 'morning email lists a failed note');
+
+// ---------- Background check status ----------
+eq(F.checkStatus(null, []), 'Not started', 'no screening row: not started');
+eq(F.checkStatus({ reg_pending_at: '2026-11-26' }, []), 'In progress', 'registration pending: in progress');
+eq(F.checkStatus({}, [{ check_key: 'oig', result: 'clear', recorded_at: '2026-12-01' }]), 'In progress', 'one check recorded: in progress');
+eq(F.checkStatus({ screen_result: 'findings', screen_result_at: '2026-12-01' }, []), 'Needs review', 'FCSR findings: needs review');
+eq(F.checkStatus({ finding_review: 'gcw_needed' }, []), 'Needs review', 'waiting on a waiver: needs review');
+const allClear = ['age18', 'oig', 'edl', 'id_match'].map(k => ({ check_key: k, result: 'clear', recorded_at: '2026-12-01' }));
+eq(F.checkStatus({ reg_verified_at: 'x', screen_requested_at: 'x', screen_result_at: 'x', screen_result: 'no_findings' }, allClear), 'Cleared', 'registered, no findings, every check clear: cleared');
+
+// first live run sent every linked caregiver's status once; the next run sends nothing
+const sentFirst = statuses.length;
+ok(sentFirst >= 4 && statuses.every(([, st]) => st === 'Not started'), 'every linked caregiver sent once, all Not started: ' + JSON.stringify(statuses));
+eq(new Set(statuses.map(s => s[0])).size, statuses.length, 'no contact sent twice');
+NOW += 120000; await job.run();
+eq(statuses.length, sentFirst, 'nothing changed: nothing sent');
+// Celia's registration goes pending: only she is sent, as In progress
+const celia = (await pg.query(`select id from attendant_pool where first_name='Celia'`)).rows[0].id;
+await pg.query(`insert into cds_screening (pool_id, reg_pending_at) values ($1, now())`, [celia]);
+NOW += 120000; r = await job.run();
+eq(statuses.slice(sentFirst), [['c-caller', 'In progress']], 'a change sends just that contact');
+eq(r.checksSent, 1, 'run counts it');
+const kept = (await pg.query(`select value from cds_match_settings where key='directory_check_status'`)).rows[0].value;
+eq(kept['c-caller'], 'In progress', 'what was sent is kept');
 
 // only the one directory tag, no em dashes
 const src = readFileSync(ROOT + '/supabase/functions/_shared/office/lead-forms.js', 'utf8');
