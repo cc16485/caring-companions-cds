@@ -3,7 +3,7 @@
 import postgres from 'npm:postgres@3.4.4';
 import { createLeadAlerts } from './lead-alerts.js';
 import { createLeadGhl, checkBody } from './lead-ghl.js';
-import { createLeadForms } from './lead-forms.js';
+import { createLeadForms, DIRECTORY_TAG, CHECK_STATUSES } from './lead-forms.js';
 import { createStartAlert } from './start-alert.js';
 
 const env = (k: string) => Deno.env.get(k) ?? '';
@@ -99,6 +99,34 @@ export const leadForms = createLeadForms({
       const r = await fetch(GHL + '/contacts/' + encodeURIComponent(id) + '/notes', { method: 'POST', body: JSON.stringify({ body: String(body).slice(0, 4000) }), headers: ghlHeaders() });
       const j = await r.json().catch(() => ({}));
       if (!r.ok) throw new Error('GoHighLevel note ' + r.status + ': ' + (j.message || ''));
+    },
+    // The directory tag and nothing else (lead-forms.js DIRECTORY_TAG, checked 2026-12-07: no CDS
+    // workflow starts on it). There is no way to pass another tag in. The one place tags are built.
+    async tag(id: string) {
+      cdsOnly();
+      const r = await fetch(GHL + '/contacts/' + encodeURIComponent(id) + '/tags', { method: 'POST', body: JSON.stringify({ tags: [DIRECTORY_TAG] }), headers: ghlHeaders() });
+      const j = await r.json().catch(() => ({}));
+      if (!r.ok) throw new Error('GoHighLevel tag ' + r.status + ': ' + (j.message || ''));
+    },
+    // Blank name or town, and the custom field "Counties they will work" (made 2026-12-07 for the
+    // Directory Attendants list): the only things ever sent.
+    async fill(id: string, f: { firstName?: string; lastName?: string; city?: string; counties?: string }) {
+      cdsOnly();
+      const body: Record<string, unknown> = {};
+      for (const k of ['firstName', 'lastName', 'city'] as const) if (f[k]) body[k] = String(f[k]).slice(0, 100);
+      if (f.counties) body.customFields = [{ key: 'counties_they_will_work', field_value: String(f.counties).slice(0, 400) }];
+      if (!Object.keys(body).length) return;
+      const r = await fetch(GHL + '/contacts/' + encodeURIComponent(id), { method: 'PUT', body: JSON.stringify(body), headers: ghlHeaders() });
+      const j = await r.json().catch(() => ({}));
+      if (!r.ok) throw new Error('GoHighLevel contact update ' + r.status + ': ' + (j.message || ''));
+    },
+    // The "Background check" dropdown only, and only one of its four choices.
+    async checkStatus(id: string, status: string) {
+      cdsOnly();
+      if (!CHECK_STATUSES.includes(status)) throw new Error('Refused: not a Background check choice');
+      const r = await fetch(GHL + '/contacts/' + encodeURIComponent(id), { method: 'PUT', body: JSON.stringify({ customFields: [{ key: 'background_check', field_value: status }] }), headers: ghlHeaders() });
+      const j = await r.json().catch(() => ({}));
+      if (!r.ok) throw new Error('GoHighLevel background check ' + r.status + ': ' + (j.message || ''));
     },
   },
 });

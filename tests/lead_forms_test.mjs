@@ -61,8 +61,11 @@ eq(note, 'Filled out: caringcds.com: Home page on Mon, Oct 26, 2026.\nWho needs 
 // ---------- a fake GoHighLevel ----------
 let NOW = Date.parse('2026-10-31T15:00:00Z');
 const book = [{ id: 'c-fam', firstName: 'Fran', lastName: 'Family', phone: '+14175550101', email: 'fran@x.com' }, { id: 'c-web', phone: '+14175550202' }];
-const created = [], notes = [], gets = []; let failNote = null;
+const created = [], notes = [], gets = [], tagged = [], filled = [], statuses = []; let failNote = null;
 const ghl = {
+  async tag(id) { tagged.push([id, F.DIRECTORY_TAG]); },
+  async fill(id, f) { filled.push([id, f]); },
+  async checkStatus(id, st) { statuses.push([id, st]); },
   async search(q) { return book.filter(c => String(c.phone || '').replace(/\D/g, '').endsWith(q) || String(c.email || '') === q); },
   async create(body) { G.checkBody(body); created.push(body); const id = 'c-new-' + created.length; book.push({ id, ...body }); return id; },
   async get(id) { gets.push(id); return book.find(c => c.id === id) || null; },
@@ -85,7 +88,7 @@ await pg.query(`insert into attendant_pool (agency_id, first_name, last_name, ph
 // PRACTICE
 let r = await job.run();
 eq([r.live, r.named, r.cgPractice, r.leadsWouldAdd, r.leadsAdded, r.notesWould, r.notesAdded], [false, 1, 2, 2, 0, 1, 0], 'practice run ' + JSON.stringify(r));
-eq([created.length, notes.length], [0, 0], 'practice: nothing written to GoHighLevel');
+eq([created.length, notes.length, tagged.length, filled.length, statuses.length], [0, 0, 0, 0, 0], 'practice: nothing written to GoHighLevel');
 const w = (await pg.query(`select form_name, form_answers from site_leads where id=$1`, [web])).rows[0];
 eq(w.form_name, 'caringcds.com: Home page', 'practice still names the form for the hub');
 eq(w.form_answers, [['Who needs care', 'Yes, I need the care'], ['Medicaid', 'Yes, active Medicaid'], ['County', 'Greene']], 'and keeps its answers');
@@ -96,6 +99,8 @@ await pg.query(`update cds_match_settings set value = '{"live": true}'::jsonb wh
 NOW += 120000;
 r = await job.run();
 eq([r.cgCreated, r.leadsAdded, r.notesAdded, r.notesFailed], [2, 2, 4, 0], 'live run ' + JSON.stringify(r));
+eq(tagged, [['c-new-1', 'directory caregiver'], ['c-new-2', 'directory caregiver']], 'both new caregivers tagged for the Directory Caregivers list');
+eq(filled, [['c-new-1', { city: 'Ozark', counties: 'Christian' }]], 'a new contact gets their town and counties (made with name and phone); Nate has neither');
 eq(created, [{ firstName: 'Cara', lastName: 'Giver', phone: '+14175550303' }, { firstName: 'Nate', phone: '+14175550404' }], 'caregivers added with name and phone only; the office one is left alone');
 const copies = (await pg.query(`select from_kind, first_name, last_name, phone, email, form_name, ghl_contact_id, alert_at is not null alerted from site_leads where from_kind is not null order by from_kind`)).rows;
 eq(copies.map(c => [c.from_kind, c.first_name, c.phone, c.form_name, c.ghl_contact_id, c.alerted]), [
@@ -113,6 +118,26 @@ ok(notes.some(n => n.id === 'c-new-2' && n.body.startsWith('Filled out: caringcd
 NOW += 120000;
 r = await job.run();
 eq([r.cgCreated, r.leadsAdded, r.notesAdded, notes.length], [0, 0, 0, 4], 'next run: nothing twice');
+eq(tagged.length, 2, 'next run: nobody tagged twice');
+
+// a caregiver whose number already called in: found, tagged, blank name and town filled, nothing overwritten
+book.push({ id: 'c-caller', phone: '+14175550707' }, { id: 'c-named', firstName: 'Already', phone: '+14175550808', city: 'Ozark' });
+await pg.query(`insert into attendant_pool (agency_id, first_name, last_name, phone, city, email, counties, source) values ($1,'Celia','Smith','417-555-0707','Joplin','celia@x.com','["Jasper","Newton"]'::jsonb,'findcdscaregivers.com')`, [A]);
+await pg.query(`insert into attendant_pool (agency_id, first_name, last_name, phone, city, source) values ($1,'Other','Name','417-555-0808','Nixa','findcdscaregivers.com')`, [A]);
+NOW += 120000; r = await job.run();
+eq(r.cgFound, 2, 'both found by phone');
+eq(tagged.slice(2), [['c-caller', 'directory caregiver'], ['c-named', 'directory caregiver']], 'found caregivers tagged');
+eq(filled.slice(1), [['c-caller', { firstName: 'Celia', lastName: 'Smith', city: 'Joplin', counties: 'Jasper, Newton' }]], 'blank name and town filled; a named contact left as it is; email never sent');
+eq(r.cgTagged, 2, 'run counts the tagged');
+
+// a tag that fails never unlinks the caregiver and is listed in errors
+const oldTag = ghl.tag; ghl.tag = async () => { throw new Error('GoHighLevel tag 500: down'); };
+book.push({ id: 'c-down', phone: '+14175550909' });
+const down = (await pg.query(`insert into attendant_pool (agency_id, first_name, last_name, phone, source) values ($1,'Dee','Down','417-555-0909','findcdscaregivers.com') returning id`, [A])).rows[0].id;
+NOW += 120000; r = await job.run();
+eq((await pg.query(`select ghl_status, ghl_contact_id from attendant_pool where id=$1`, [down])).rows[0], { ghl_status: 'found', ghl_contact_id: 'c-down' }, 'still linked when the tag fails');
+ok(r.errors.some(e => e.startsWith('directory tag ') && e.includes('500')), 'tag failure listed in errors');
+ghl.tag = oldTag;
 
 // a failed note is tried again after an hour, at most 3 times, and the reason is kept
 failNote = 'GoHighLevel note 500: down';
@@ -128,9 +153,36 @@ const LA = await import(ROOT + '/supabase/functions/_shared/office/lead-alerts.j
 const m = LA.morningEmail([], { ghlFailures: [{ name: 'Nate (caregiver)', why: 'form note: GoHighLevel note 500: down' }] }, NOW);
 ok(m.text.includes('Nate (caregiver) (form note: GoHighLevel note 500: down)'), 'morning email lists a failed note');
 
-// no tags, no em dashes
+// ---------- Background check status ----------
+eq(F.checkStatus(null, []), 'Not started', 'no screening row: not started');
+eq(F.checkStatus({ reg_pending_at: '2026-11-26' }, []), 'In progress', 'registration pending: in progress');
+eq(F.checkStatus({}, [{ check_key: 'oig', result: 'clear', recorded_at: '2026-12-01' }]), 'In progress', 'one check recorded: in progress');
+eq(F.checkStatus({ screen_result: 'findings', screen_result_at: '2026-12-01' }, []), 'Needs review', 'FCSR findings: needs review');
+eq(F.checkStatus({ finding_review: 'gcw_needed' }, []), 'Needs review', 'waiting on a waiver: needs review');
+const allClear = ['age18', 'oig', 'edl', 'id_match'].map(k => ({ check_key: k, result: 'clear', recorded_at: '2026-12-01' }));
+eq(F.checkStatus({ reg_verified_at: 'x', screen_requested_at: 'x', screen_result_at: 'x', screen_result: 'no_findings' }, allClear), 'Cleared', 'registered, no findings, every check clear: cleared');
+
+// first live run sent every linked caregiver's status once; the next run sends nothing
+const sentFirst = statuses.length;
+ok(sentFirst >= 4 && statuses.every(([, st]) => st === 'Not started'), 'every linked caregiver sent once, all Not started: ' + JSON.stringify(statuses));
+eq(new Set(statuses.map(s => s[0])).size, statuses.length, 'no contact sent twice');
+NOW += 120000; await job.run();
+eq(statuses.length, sentFirst, 'nothing changed: nothing sent');
+// Celia's registration goes pending: only she is sent, as In progress
+const celia = (await pg.query(`select id from attendant_pool where first_name='Celia'`)).rows[0].id;
+await pg.query(`insert into cds_screening (pool_id, reg_pending_at) values ($1, now())`, [celia]);
+NOW += 120000; r = await job.run();
+eq(statuses.slice(sentFirst), [['c-caller', 'In progress']], 'a change sends just that contact');
+eq(r.checksSent, 1, 'run counts it');
+const kept = (await pg.query(`select value from cds_match_settings where key='directory_check_status'`)).rows[0].value;
+eq(kept['c-caller'], 'In progress', 'what was sent is kept');
+
+// only the one directory tag, no em dashes
 const src = readFileSync(ROOT + '/supabase/functions/_shared/office/lead-forms.js', 'utf8');
-ok(!/tags\s*:/.test(src.replace(/\/\/.*$/gm, '')), 'no "tags:" anywhere in lead-forms.js');
+ok(!/tags\s*:/.test(src.replace(/\/\/.*$/gm, '')), 'no "tags:" anywhere in lead-forms.js (the only tag goes through ghl.tag)');
+ok((src.replace(/\/\/.*$/gm, '').match(/deps\.ghl\.tag\(/g) || []).length === 1 && src.includes('deps.ghl.tag(id);'), 'one tag call, and it cannot name a tag');
+eq(F.DIRECTORY_TAG, 'directory caregiver', 'the tag the smart list reads');
+ok(!/[—–]/.test(src.replace(/\/\/.*$/gm, '')), 'no em dashes in lead-forms.js');
 ok(!notes.some(n => /[—–]/.test(n.body)), 'no em dashes in notes');
 
 console.log(`\n${pass} passed, ${failN} failed`);
