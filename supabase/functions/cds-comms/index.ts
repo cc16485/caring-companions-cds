@@ -3,13 +3,15 @@
 //     from GoHighLevel and keeps follow-ups up to date.
 //   - The hub page (a signed-in CDS hub user) asks for the queue, a person's calls and texts,
 //     "Who is this?" answers and Done.
-// It only READS GoHighLevel (conversations, messages, users, call transcripts and recordings) in the
-// CDS sub-account. It never sends, calls, or changes a contact.
+// It READS GoHighLevel (conversations, messages, users, call transcripts and recordings) in the
+// CDS sub-account. It never sends, calls, or changes a contact. Since 2026-12-07 (ghl-tasks.js, switch ghl_tasks)
+// it also keeps GoHighLevel Tasks in step with the follow-ups and to-do lists: tasks only, plus one office contact.
 // Call notes (2026-10-29, switch call_notes): a call's transcript goes to Claude (ANTHROPIC_API_KEY,
 // from the BAA-covered account) for a short note that waits for the office to press OK.
 import postgres from 'npm:postgres@3.4.4';
 import { createClient } from 'npm:@supabase/supabase-js@2.45.4';
 import { createComms, CommsError } from '../_shared/office/comms.js';
+import { createGhlTasks } from '../_shared/office/ghl-tasks.js';
 
 const env = (k: string) => Deno.env.get(k) ?? '';
 const ORIGINS = ['https://hub.caringcds.com'];
@@ -112,6 +114,58 @@ const comms = createComms({
   },
 });
 
+// Tasks only (ghl-tasks.js). Each call names its one path; the body keys are the only ones sent.
+async function write(method: string, path: string, body: Record<string, unknown>) {
+  cdsOnly();
+  for (let attempt = 0; attempt < 3; attempt++) {
+    const r = await fetch(GHL + path, { method, body: JSON.stringify(body), headers: { Authorization: 'Bearer ' + env('CDS_GHL_TOKEN'),
+      Version: '2021-07-28', Accept: 'application/json', 'Content-Type': 'application/json', 'User-Agent': 'CaringCompanionsCDSHub/1.0 (+https://hub.caringcds.com)' } });
+    if (r.status === 429) { await new Promise(res => setTimeout(res, 1500 * (attempt + 1))); continue; }
+    const j = await r.json().catch(() => ({}));
+    if (!r.ok) throw new Error('GoHighLevel ' + r.status + ' on ' + path.split('?')[0].replace(/[A-Za-z0-9]{15,}/g, '{id}') + ': ' + (j.message || ''));
+    return j;
+  }
+  throw new Error('GoHighLevel kept saying slow down (429)');
+}
+const taskBody = (t: Record<string, unknown>) => {
+  const b: Record<string, unknown> = {};
+  for (const k of ['title', 'body', 'dueDate', 'assignedTo', 'completed']) if (t[k] !== undefined && t[k] !== null) b[k] = t[k];
+  return b;
+};
+const enc = encodeURIComponent;
+const ghlTasks = createGhlTasks({
+  db: { query: async (text: string, params: unknown[] = []) => ({ rows: await sql.unsafe(text.replace(/\$(\d+)::jsonb/g, '($$$1::text)::jsonb'), params as never[]) }) },
+  ghl: {
+    async users() {
+      const j = await get('/users/?' + new URLSearchParams({ locationId: CDS_LOCATION }), '2021-07-28');
+      return (j.users ?? []) as Record<string, unknown>[];
+    },
+    async createTask(contactId: string, t: Record<string, unknown>) {
+      const j = await write('POST', '/contacts/' + enc(contactId) + '/tasks', taskBody(t));
+      const id = j?.task?.id ?? j?.task?._id ?? j?.id;
+      if (!id) throw new Error('GoHighLevel made no task id');
+      return String(id);
+    },
+    async updateTask(contactId: string, id: string, t: Record<string, unknown>) {
+      await write('PUT', '/contacts/' + enc(contactId) + '/tasks/' + enc(id), taskBody(t));
+    },
+    async getTask(contactId: string, id: string) {
+      try { const j = await get('/contacts/' + enc(contactId) + '/tasks/' + enc(id), '2021-07-28'); return j.task ?? null; }
+      catch (e) { if (/GoHighLevel (404|400) /.test(String((e as Error)?.message))) return null; throw e; }
+    },
+    async completeTask(contactId: string, id: string) {
+      await write('PUT', '/contacts/' + enc(contactId) + '/tasks/' + enc(id) + '/completed', { completed: true });
+    },
+    // The one office contact the to-do tasks sit on: a name and the location, nothing else (no tags, no phone).
+    async createContact(c: { firstName: string; lastName: string }) {
+      const j = await write('POST', '/contacts/', { locationId: CDS_LOCATION, firstName: c.firstName, lastName: c.lastName });
+      const id = j?.contact?.id;
+      if (!id) throw new Error('GoHighLevel made no contact id');
+      return String(id);
+    },
+  },
+});
+
 Deno.serve(async (req) => {
   const origin = req.headers.get('origin');
   const h = { 'Access-Control-Allow-Origin': origin && ORIGINS.includes(origin) ? origin : ORIGINS[0], 'Vary': 'Origin',
@@ -128,7 +182,13 @@ Deno.serve(async (req) => {
     const body = await req.json().catch(() => ({}));
     // body { selftest: true } (Desktop step 1196): a made-up call through Claude; saves nothing.
     if (body?.selftest === true) return json(await comms.noteSelfTest());
-    try { return json(await comms.run({ rescan: body?.rescan === true })); }
+    try {
+      const out = await comms.run({ rescan: body?.rescan === true });
+      // GoHighLevel Tasks after the follow-ups are up to date. Its own failure never fails the run above.
+      let tasks: unknown;
+      try { tasks = await ghlTasks.run(); } catch (e) { console.error(e); tasks = { error: String((e as Error)?.message || e).slice(0, 300) }; }
+      return json({ ...out, ghlTasks: tasks });
+    }
     catch (e) { console.error(e); return json({ ok: false, error: String((e as Error)?.message || e) }, 500); }
   }
 
