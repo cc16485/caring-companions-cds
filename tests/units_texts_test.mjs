@@ -105,4 +105,10 @@ ok(r.ok && /not fully/.test(r.skipped) && dbG.data.unitsLedger.read.length === 2
 r = await createUnitsTexts({ db: fakeDb(true), sms: async () => {}, now: () => Date.parse('2026-12-15T03:00:00Z') }).run();
 ok(r.skipped && /outside/.test(r.skipped), 'no night texts');
 
+// My Month link + state plan units (2026-12-10)
+const withIds = consumers.map((c, i) => ({ ...c, id: 'c' + i }));
+const PL = plan({ check, ledger, consumers: withIds, marks: {}, nowMs: MON10, links: { c0: 'a'.repeat(32) }, statePlans: { plans: { c0: { units: 200 } } } });
+const mary = PL.due.find(d => d.consumerName === 'Mary Smith');
+ok(mary.to.text.includes('of your 50 approved hours') && mary.to.text.includes('See your month: hub.caringcds.com/my-month/?k=' + 'a'.repeat(32) + ' Questions?'), 'state plan units + My Month link: ' + mary.to.text);
+ok(!PL.due.find(d => d.consumerName === 'Bob Jones').to.text.includes('my-month'), 'no link, no link text');
 console.log(fails ? fails + ' FAILED' : 'all passed'); process.exit(fails ? 1 : 0);

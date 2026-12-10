@@ -1516,6 +1516,9 @@ table.fut-one td, table.fut-one .lt-n { position:static; box-shadow:none !import
     </div>
   </div>
 
+  <!-- My Month pages (2026-12-10): drawn by my-month/hub-my-month.js -->
+  <div id="mm_root"></div>
+
   <!-- FORM LINK ADMIN BAR -->
   <div style="background:#f0f7ff;border:1.5px solid #b8d4ef;border-radius:8px;padding:12px 16px;display:flex;align-items:center;gap:12px;flex-wrap:wrap;margin-bottom:16px">
     <div style="font-size:12px;font-weight:700;color:var(--primary);white-space:nowrap">📋 Consumer Form Link</div>
@@ -5522,7 +5525,7 @@ function showPage(id) {
   }
   if (id === 'marketing' && window.CDSMarketing) CDSMarketing.render();
   if (id === 'owners' && window.CDSOwners) CDSOwners.render();
-  if (id === 'careplans') loadCarePlanPrefs();
+  if (id === 'careplans') { loadCarePlanPrefs(); renderMyMonthLinks(); }
   if (id === 'quarterly') renderQuarterlyReport();
   if (id === 'annualreport' && window.CDSAnnual) CDSAnnual.render();
   if (id === 'financials' || id === 'payroll') renderFinancials();
@@ -5633,6 +5636,39 @@ async function renderActiveAttendants() {
 }
 
 // Hours & EVV · This month (2026-10-22). Reads the WellSky reports, the EVV corrections and the
+// My Month pages (2026-12-10, Samantha "Full My Month page"): each consumer's private plan page.
+// The office makes the link here (myMonthLinks); the consumer's chosen days come back in myMonthPlans.
+let _mm = null;
+async function _mmReload() {
+  if (!_db) return;
+  const { data } = await _db.from('agency_data').select('data_key, data_value').eq('agency_id', AGENCY_ID).in('data_key', ['myMonthLinks', 'myMonthPlans', 'statePlans']);
+  (data || []).forEach(r => { _store[r.data_key] = r.data_value; });
+}
+async function _mmMakeLink(id) {
+  await _mmReload();   // fresh copy first, so a link someone else just made is kept
+  const links = { ...getObj('myMonthLinks') };
+  if (links[id]) return links[id];
+  const b = crypto.getRandomValues(new Uint8Array(16));
+  links[id] = Array.from(b, x => x.toString(16).padStart(2, '0')).join('');
+  const { error } = await _db.from('agency_data').upsert({ agency_id: AGENCY_ID, data_key: 'myMonthLinks', data_value: links }, { onConflict: 'agency_id,data_key' });
+  if (error) throw new Error(error.message);
+  _store.myMonthLinks = links;
+  return links[id];
+}
+async function renderMyMonthLinks() {
+  const root = document.getElementById('mm_root');
+  if (!root) return;
+  try {
+    await _mmReload();
+    if (_mm) { _mm.draw(); return; }
+    const { mountMyMonth } = await import('./my-month/hub-my-month.js?v=1');
+    _mm = mountMyMonth(root, { consumers: () => getData('consumers'), plans: () => getObj('statePlans'), links: () => getObj('myMonthLinks'),
+      saved: () => getObj('myMonthPlans'), makeLink: _mmMakeLink, today: () => _todayIso() });
+  } catch (e) {
+    root.innerHTML = '<div style="padding:12px;color:#a8342a">My Month pages could not load: ' + String(e.message || e).replace(/</g, '&lt;') + '</div>';
+  }
+}
+
 // forms sent in online; it never writes. Mounted once, redrawn each time the tab opens.
 let _hx = null;
 async function renderHoursMonth() {

@@ -1,0 +1,229 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>My Month | Caring Companions CDS</title>
+<meta name="robots" content="noindex, nofollow">
+<meta name="referrer" content="no-referrer">
+<meta name="theme-color" content="#0e3860">
+<link rel="icon" href="/cds-icon-192.png">
+<link rel="apple-touch-icon" href="/cds-apple-touch-icon.png">
+<link href="https://fonts.googleapis.com/css2?family=Poppins:wght@400;500;600&display=swap" rel="stylesheet">
+<!-- My Month (2026-12-10, Samantha "Full My Month page"): a consumer's own page from their private link.
+     Their state care plan (exact task names, minutes, times a week), the days THEY choose, and hours used this
+     month from WellSky. Prints as the paper sheet we mail. Data: cds-my-month (my-month.js). No em dashes. -->
+<style>
+  :root { --navy:#0e3860; --teal:#54bdb8; --teal-dark:#2f8f8a; --teal-pale:#e6f6f5; --honey:#e0a458; --honey-pale:#fbf1e3;
+          --red:#c0392b; --red-pale:#fbeaea; --green:#1e8449; --green-pale:#e8f6ee; --g100:#f6f8fa; --g200:#e9ecef; --g300:#dee2e6; --g600:#5f6b76; }
+  * { box-sizing:border-box; margin:0; padding:0; }
+  body { font-family:'Poppins',sans-serif; background:var(--g100); color:var(--navy); font-size:15px; line-height:1.5; }
+  .top { background:#fff; padding:10px 16px; border-bottom:3px solid var(--teal); }
+  .top img { height:38px; }
+  .wrap { max-width:720px; margin:0 auto; padding:16px 12px 60px; }
+  h1 { font-size:22px; font-weight:600; }
+  .sub { color:var(--g600); font-size:14px; margin:2px 0 14px; }
+  .card { background:#fff; border-radius:12px; border:1px solid var(--g200); padding:14px; margin-bottom:14px; }
+  .card h2 { font-size:16px; font-weight:600; margin-bottom:2px; }
+  .card .hint { font-size:13px; color:var(--g600); margin-bottom:10px; }
+  .tank { position:relative; height:26px; background:var(--g200); border-radius:8px; overflow:hidden; margin:10px 0 6px; }
+  .tank div { position:absolute; top:0; bottom:0; }
+  .key { display:flex; gap:12px; flex-wrap:wrap; font-size:12px; color:var(--g600); }
+  .key i { display:inline-block; width:10px; height:10px; border-radius:2px; margin-right:4px; vertical-align:-1px; }
+  .nums { display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:8px; margin-top:10px; }
+  .num { background:var(--g100); border-radius:8px; padding:8px; }
+  .num span { display:block; font-size:12px; color:var(--g600); }
+  .num b { font-size:19px; font-weight:600; }
+  .msg { font-size:14px; padding:9px 11px; border-radius:8px; margin-top:10px; }
+  .ok { background:var(--green-pale); color:var(--green); } .warn { background:var(--honey-pale); color:#8a5a14; } .bad { background:var(--red-pale); color:var(--red); } .info { background:var(--g100); color:var(--g600); }
+  .grid { display:grid; grid-template-columns:minmax(0,2.3fr) repeat(7,minmax(0,0.5fr)) minmax(0,0.9fr); gap:3px; align-items:center; }
+  .gh { font-size:12px; color:var(--g600); text-align:center; font-weight:500; }
+  .tn { font-size:13.5px; line-height:1.25; padding-right:4px; }
+  .tn small { display:block; font-size:12px; color:var(--g600); }
+  .d { height:34px; border-radius:7px; border:1px solid var(--g300); background:#fff; cursor:pointer; padding:0; }
+  .d.on { background:var(--teal); border-color:var(--teal-dark); }
+  .d:focus-visible { outline:2px solid var(--navy); outline-offset:1px; }
+  .st { font-size:12px; text-align:center; border-radius:6px; padding:4px 2px; }
+  .row { margin-bottom:4px; }
+  .tot { border-top:1px solid var(--g200); margin-top:6px; padding-top:6px; }
+  .sec { font-size:13px; font-weight:600; color:var(--teal-dark); margin:12px 0 6px; }
+  .monthly { font-size:13.5px; margin-top:10px; background:var(--g100); border-radius:8px; padding:8px 10px; }
+  .cal { display:grid; grid-template-columns:repeat(7,minmax(0,1fr)); gap:3px; }
+  .cd { border:1px solid var(--g200); border-radius:6px; min-height:44px; padding:3px; font-size:11px; color:var(--g600); background:#fff; }
+  .cd b { display:block; font-size:13px; font-weight:600; color:var(--navy); text-align:center; margin-top:2px; }
+  .cd.worked { background:var(--teal-pale); border-color:#a7dcd9; }
+  .cd.today { border:2px solid var(--navy); }
+  .cd.none { background:var(--g100); }
+  .btns { display:flex; gap:8px; flex-wrap:wrap; }
+  .btn { font-family:inherit; font-size:14px; font-weight:500; padding:10px 14px; border-radius:8px; border:1px solid var(--navy); background:#fff; color:var(--navy); cursor:pointer; text-decoration:none; display:inline-flex; align-items:center; gap:6px; }
+  .btn.main { background:var(--navy); color:#fff; }
+  .saved { font-size:12px; color:var(--g600); margin-top:8px; min-height:18px; }
+  .err { background:#fff; border-radius:12px; padding:20px; text-align:center; font-size:16px; }
+  .print-only { display:none; }
+  .daytot { display:grid; grid-template-columns:repeat(7,minmax(0,1fr)); gap:3px; margin-top:8px; }
+  .daytot div { background:var(--teal-pale); border-radius:6px; text-align:center; font-size:11px; color:var(--g600); padding:4px 0; }
+  .daytot b { display:block; font-size:13px; font-weight:600; color:var(--navy); }
+  @media (max-width:560px) {
+    .nums { grid-template-columns:repeat(2,minmax(0,1fr)); }
+    .grid { grid-template-columns:repeat(7,minmax(0,1fr)) minmax(0,1.1fr); row-gap:2px; }
+    .grid .tn { grid-column:1 / -1; padding-top:6px; }
+    .grid .gh.taskh { display:none; }
+  }
+  @media print {
+    @page { size:letter; margin:0.5in; }
+    body { background:#fff; font-size:11pt; }
+    .top, .no-print, .btns, .saved, .cal-card, .tank-card { display:none !important; }
+    .print-only { display:block; }
+    .wrap { max-width:none; padding:0; }
+    .card { border:none; padding:0; margin-bottom:10px; }
+    .d { border:1.5px solid #333; height:22px; border-radius:3px; background:#fff !important; -webkit-print-color-adjust:exact; print-color-adjust:exact; }
+    .d.on { background:#fff !important; }
+    .d.on::after { content:'\2713'; font-size:14px; color:#000; }
+    .st { display:none; } .grid { grid-template-columns:minmax(0,2.6fr) repeat(7,minmax(0,0.5fr)) minmax(0,0.3fr); }
+    .tot { display:none; } .grid .tn { grid-column:auto; } .grid .gh.taskh { display:block; } .grid { grid-template-columns:minmax(0,2.6fr) repeat(7,minmax(0,0.5fr)) minmax(0,0.3fr) !important; }
+  }
+</style>
+</head>
+<body>
+<div class="top"><img src="/cds-logo.png" alt="Caring Companions CDS"></div>
+<div class="wrap" id="app"><div class="err">Loading your month...</div></div>
+<script>
+const API = (location.hostname === 'localhost' && new URLSearchParams(location.search).get('api')) || 'https://siivpekcaryeyttszwav.supabase.co/functions/v1/cds-my-month';   // ?api= only for local tests
+const K = new URLSearchParams(location.search).get('k') || '';
+const PRINT = new URLSearchParams(location.search).get('print') === '1';
+const DOW = ['S', 'M', 'T', 'W', 'T', 'F', 'S'], DOWL = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const q4 = n => Math.round(n * 4) / 4;
+const hrs = n => { const v = q4(Math.max(0, n)); return v + (v === 1 ? ' hour' : ' hours'); };
+const shortDate = iso => { const M = ['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec']; return M[+iso.slice(5, 7) - 1] + ' ' + (+iso.slice(8, 10)) + ', ' + iso.slice(0, 4); };
+let V = null, timer = null;
+// The office prints and mails the sheet late in the month, so from the 20th on the paper is titled for next month.
+const NEXT = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
+const printMonth = () => V.day >= 20 ? NEXT[(NEXT.indexOf(V.month) + 1) % 12] : V.month;
+
+function minutesOn(dow) {   // planned minutes on a weekday from the chosen days
+  let m = 0;
+  V.sections.forEach(s => s.tasks.forEach(t => { if (t.mins && (V.days[t.key] || []).includes(dow)) m += t.mins; }));
+  return m;
+}
+function totals() {
+  const used = Object.values(V.used.byDay).reduce((a, b) => a + b, 0);
+  let planned = 0;
+  for (let d = V.day; d <= V.daysInMonth; d++) planned += minutesOn((V.firstDow + d - 1) % 7) / 60;
+  const monthlyHours = V.sections.reduce((a, s) => a + s.tasks.filter(t => t.unitsMonth).reduce((b, t) => b + t.unitsMonth / 4, 0), 0);
+  // rides and errands: the part of the month still ahead
+  const ridesLeft = monthlyHours * (V.daysInMonth - V.day + 1) / V.daysInMonth;
+  return { used, planned: planned + ridesLeft, left: V.approvedHours - used - planned - ridesLeft };
+}
+function off() {   // tasks whose chosen days do not match times a week
+  let n = 0; V.sections.forEach(s => s.tasks.forEach(t => { if (t.mins && (V.days[t.key] || []).length !== t.perWeek) n++; })); return n;
+}
+
+function render() {
+  const T = totals(), bad = off();
+  const pct = x => Math.max(0, Math.min(100, x / V.approvedHours * 100));
+  const usedNote = V.used.covered ? '' : (V.used.countedFrom ? 'Hours worked are counted from ' + shortDate(V.used.countedFrom) + ' this month.' : 'Hours worked this month are not counted yet.');
+  let msg, cls;
+  if (T.left < -0.5) { msg = 'Your plan for the rest of the month is about ' + hrs(-T.left) + ' over your approved hours. Time past your approved hours can’t be paid, so you may want to plan fewer days.'; cls = 'bad'; }
+  else if (T.left > V.approvedHours * 0.1) { msg = 'About ' + hrs(T.left) + ' of your approved hours are not planned yet. That is care you are approved for.'; cls = 'warn'; }
+  else { msg = 'Your plan fits inside your approved hours for ' + V.month + '.'; cls = 'ok'; }
+
+  let h = '';
+  h += '<h1 class="no-print">Hi ' + esc(V.first) + ', here is your ' + esc(V.month) + '</h1>';
+  h += '<p class="sub no-print">You are in charge of your care. You choose the days, this page helps you plan and stay inside your approved hours.</p>';
+  if (V.planEnded) h += '<div class="msg bad no-print" style="margin-bottom:14px">Your care plan on file ended ' + esc(shortDate(V.planEnd)) + '. If you have a new one from the state, call us at ' + esc(V.officePhone) + ' so we can update this page.</div>';
+
+  h += '<div class="print-only" style="margin-bottom:10px"><div style="display:flex;justify-content:space-between;align-items:center"><img src="/cds-logo.png" alt="" style="height:40px"><div style="text-align:right;font-size:10pt">Questions? ' + esc(V.officePhone) + '</div></div>' +
+       '<h2 style="font-size:16pt;margin-top:8px">My Month: ' + esc(printMonth()) + '</h2>' +
+       '<p style="font-size:11pt">' + esc(V.first) + ', you are approved for <b>' + V.approvedUnits + ' units (' + hrs(V.approvedHours) + ') a month</b>. Your plan runs to ' + esc(shortDate(V.planEnd)) + '. ' +
+       'Tick the days you want each task done. Time past your approved hours can’t be paid.</p></div>';
+
+  h += '<div class="card tank-card"><h2>Your hours this month</h2>';
+  h += '<div class="tank"><div style="left:0;width:' + pct(T.used) + '%;background:var(--teal-dark)"></div><div style="left:' + pct(T.used) + '%;width:' + Math.max(0, Math.min(100 - pct(T.used), pct(T.planned))) + '%;background:#a7dcd9"></div></div>';
+  h += '<div class="key"><span><i style="background:var(--teal-dark)"></i>Worked</span><span><i style="background:#a7dcd9"></i>Planned for the rest of ' + esc(V.month) + '</span></div>';
+  h += '<div class="nums"><div class="num"><span>Approved</span><b>' + q4(V.approvedHours) + '</b><span>' + V.approvedUnits + ' units</span></div>' +
+       '<div class="num"><span>Worked so far</span><b>' + q4(T.used) + '</b><span>from WellSky</span></div>' +
+       '<div class="num"><span>Planned ahead</span><b>' + q4(T.planned) + '</b><span>from your week</span></div>' +
+       '<div class="num"><span>Not planned</span><b>' + q4(Math.max(0, T.left)) + '</b><span>hours</span></div></div>';
+  h += '<div class="msg ' + cls + '">' + msg + '</div>';
+  if (usedNote) h += '<div class="msg info">' + esc(usedNote) + '</div>';
+  h += '</div>';
+
+  h += '<div class="card"><h2>Your week</h2><p class="hint no-print">These are the exact tasks the state approved, with the minutes each time and how many times a week. Tap a day to choose when each one happens.</p>';
+  if (bad) h += '<div class="msg warn no-print" style="margin:0 0 10px">' + bad + (bad === 1 ? ' task does' : ' tasks do') + ' not match the times a week in your plan yet.</div>';
+  V.sections.forEach((s, si) => {
+    if (V.sections.length > 1) h += '<div class="sec">' + (si === 0 ? 'Approved care' : 'Also approved') + ': ' + s.units + ' units a month</div>';
+    h += '<div class="grid row"><span class="gh taskh" style="text-align:left">Task</span>' + DOW.map((d, i) => '<span class="gh" title="' + DOWL[i] + '">' + d + '</span>').join('') + '<span class="gh">Plan</span></div>';
+    s.tasks.filter(t => t.mins).forEach(t => {
+      const on = V.days[t.key] || [], n = on.length;
+      const st = n === t.perWeek ? 'ok' : n > t.perWeek ? 'bad' : 'warn';
+      h += '<div class="grid row"><span class="tn">' + esc(t.name) + '<small>' + t.mins + ' min, ' + t.perWeek + (t.perWeek === 1 ? ' time' : ' times') + ' a week</small></span>' +
+        DOW.map((d, i) => '<button class="d' + (on.includes(i) ? ' on' : '') + '" data-k="' + esc(t.key) + '" data-d="' + i + '" aria-pressed="' + on.includes(i) + '" aria-label="' + esc(t.name) + ' on ' + DOWL[i] + '"></button>').join('') +
+        '<span class="st ' + st + '">' + n + ' of ' + t.perWeek + '</span></div>';
+    });
+    const monthly = s.tasks.filter(t => t.unitsMonth);
+    if (monthly.length) h += '<div class="monthly">' + monthly.map(t => '<b style="font-weight:600">' + esc(t.name) + ':</b> ' + t.unitsMonth + ' units (' + hrs(t.unitsMonth / 4) + ') a month, any day you need it').join('<br>') + '</div>';
+  });
+  h += '<div class="tot"><span class="tn" style="font-weight:600">Hours each day of your week</span><div class="daytot">' + DOWL.map((d, i) => '<div>' + d.slice(0, 3) + '<b>' + q4(minutesOn(i) / 60) + 'h</b></div>').join('') + '</div></div>';
+  h += '<div class="saved" id="saved">' + (V.chosen ? 'Saved' : 'Starting days are only a suggestion. Your choices save as you tap.') + '</div></div>';
+
+  h += '<div class="card cal-card"><h2>' + esc(V.month) + ' day by day</h2><p class="hint">Days before today show hours worked in WellSky. Today and later show what your week plans.</p><div class="cal">';
+  h += DOW.map(d => '<div class="gh">' + d + '</div>').join('');
+  for (let i = 0; i < V.firstDow; i++) h += '<div></div>';
+  const from = V.used.countedFrom ? +V.used.countedFrom.slice(8, 10) : 99;
+  for (let d = 1; d <= V.daysInMonth; d++) {
+    const dow = (V.firstDow + d - 1) % 7;
+    if (d < V.day) {
+      const u = V.used.byDay[d];
+      h += d >= from ? '<div class="cd' + (u ? ' worked' : '') + '">' + d + '<b>' + (u ? q4(u) + 'h' : '') + '</b></div>' : '<div class="cd none">' + d + '<b></b></div>';
+    } else {
+      const p = minutesOn(dow) / 60;
+      h += '<div class="cd' + (d === V.day ? ' today' : '') + '">' + d + '<b>' + (p ? q4(p) + 'h' : '') + '</b></div>';
+    }
+  }
+  h += '</div></div>';
+
+  const share = 'My care plan week (' + V.month + '):\n' + DOWL.map((name, i) => {
+    const list = []; V.sections.forEach(s => s.tasks.forEach(t => { if (t.mins && (V.days[t.key] || []).includes(i)) list.push(t.name); }));
+    return list.length ? name + ': ' + list.join(', ') : '';
+  }).filter(Boolean).join('\n');
+  h += '<div class="btns no-print"><a class="btn main" id="share" href="sms:?&body=' + encodeURIComponent(share) + '">Share my week with my attendant</a>' +
+       '<button class="btn" onclick="window.print()">Print my month</button>' +
+       '<a class="btn" href="tel:' + V.officePhone.replace(/\D/g, '') + '">Call us</a></div>';
+  h += '<p class="print-only" style="font-size:10pt;margin-top:10px;color:#333">See your hours worked and change your days any time on your private page (only for you, please keep it private):<br><b style="font-size:10.5pt">hub.caringcds.com/my-month/?k=' + esc(K) + '</b><br>Questions? Call Caring Companions CDS at ' + esc(V.officePhone) + '.</p>';
+
+  document.getElementById('app').innerHTML = h;
+  document.querySelectorAll('.d').forEach(b => b.addEventListener('click', () => {
+    const k = b.dataset.k, d = +b.dataset.d, on = new Set(V.days[k] || []);
+    on.has(d) ? on.delete(d) : on.add(d);
+    V.days[k] = [...on].sort();
+    V.chosen = true;
+    render();
+    const s = document.getElementById('saved'); if (s) s.textContent = 'Saving...';
+    clearTimeout(timer); timer = setTimeout(save, 700);
+  }));
+}
+
+async function save() {
+  try {
+    const r = await fetch(API, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ k: K, days: V.days }) });
+    const j = await r.json();
+    const s = document.getElementById('saved');
+    if (s) s.textContent = r.ok ? 'Saved' : (j.error || 'Not saved. Try again.');
+  } catch (e) { const s = document.getElementById('saved'); if (s) s.textContent = 'Not saved. Check your internet and tap again.'; }
+}
+
+(async () => {
+  const app = document.getElementById('app');
+  if (!/^[a-f0-9]{32}$/.test(K)) { app.innerHTML = '<div class="err">This link is not complete. Open it again from your text, or call us at (417) 218-2888.</div>'; return; }
+  try {
+    const r = await fetch(API + '?k=' + encodeURIComponent(K));
+    const j = await r.json();
+    if (!r.ok || !j.view) { app.innerHTML = '<div class="err">' + esc(j.error || 'This page could not load.') + '</div>'; return; }
+    V = j.view; render();
+    if (PRINT) setTimeout(() => window.print(), 400);
+  } catch (e) { app.innerHTML = '<div class="err">This page could not load. Check your internet and try again.</div>'; }
+})();
+</script>
+</body>
+</html>

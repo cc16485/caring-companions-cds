@@ -54,13 +54,17 @@ export function weekOf(date) {
 const lastDay = ym => { const d = new Date(Date.UTC(+ym.slice(0, 4), +ym.slice(5, 7), 0)); return MON3[d.getUTCMonth()] + ' ' + d.getUTCDate(); };
 
 // The words. r = { name, authorized, used, left, perDay, ym }
-export function mondayText(r) {
+// r.link (2026-12-10): the consumer's private My Month page, added at the end when they have one.
+const withLink = (t, r) => r.link ? t.replace(/ Questions\? Call us/, ' See your month: ' + r.link + ' Questions? Call us') : t;
+export function mondayText(r) { return withLink(mondayText0(r), r); }
+function mondayText0(r) {
   const month = MONTHS[+r.ym.slice(5, 7) - 1];
   const hi = firstName(r.name) ? 'Hi ' + firstName(r.name) + ', your' : 'Your';
   if (r.left <= 0) return `Caring Companions CDS: ${hi} hours update. You have used all ${h(r.authorized)} of your approved hours for ${month}. Time worked after this can't be paid until your new month starts on the 1st. Questions? Call us at ${OFFICE_PHONE}.`;
   return `Caring Companions CDS: ${hi} hours update. You have used ${h(r.used)} of your ${h(r.authorized)} approved hours for ${month}. That leaves ${hrsWord(r.left)}, about ${hrsWord(r.perDay)} a day through ${lastDay(r.ym)}. You set the schedule, this is just to help you plan. Questions? Call us at ${OFFICE_PHONE}.`;
 }
-export function warnText(r, step) {
+export function warnText(r, step) { return withLink(warnText0(r, step), r); }
+function warnText0(r, step) {
   const month = MONTHS[+r.ym.slice(5, 7) - 1];
   const hi = firstName(r.name) ? 'Hi ' + firstName(r.name) + ', a' : 'A';
   if (step >= 100) return `Caring Companions CDS: ${hi} heads up. You have used all ${h(r.authorized)} of your approved hours for ${month}. Your attendant can't be paid for time worked after this until your new month starts on the 1st. Questions? Call us at ${OFFICE_PHONE}.`;
@@ -103,7 +107,9 @@ export function monthCovered(ledger, today) {
 }
 // Approved personal care hours a month per consumer (nameKey -> hours): the WellSky email when it carries Initial
 // Hours, otherwise the last WellSky authorizations report (Active personal care only; approved hours rarely change).
-export function approvedHours(check, ledger) {
+// statePlans (2026-12-10, my-month.js): the state care plan's units, when loaded, win over WellSky, so the
+// text and the consumer's My Month page always show the same approved hours.
+export function approvedHours(check, ledger, statePlans, consumers) {
   const out = new Map();
   const rep = check && check.auths;
   for (const c of (rep && rep.consumers) || []) {
@@ -111,16 +117,18 @@ export function approvedHours(check, ledger) {
     if (sum > 0) out.set(W.nameKey(c.name), sum);
   }
   for (const x of Object.values((ledger && ledger.logs) || {})) if (x.authHours > 0) out.set(W.nameKey(x.consumer), x.authHours);
+  const plans = (statePlans && statePlans.plans) || {};
+  for (const c of consumers || []) { const p = c && plans[c.id]; if (p && p.units > 0) out.set(W.nameKey(c.name), p.units / 4); }
   return out;
 }
 
 // Each consumer's hours this month. Returns { covered, rows: [{ name, authorized, used, left, perDay, remainingDays, ym, pct }], noApproved: [names] }
-export function hoursNow(check, ledger, consumers, today) {
+export function hoursNow(check, ledger, consumers, today, statePlans) {
   const ym = today.slice(0, 7);
   const dim = new Date(Date.UTC(+ym.slice(0, 4), +ym.slice(5, 7), 0)).getUTCDate();
   const remainingDays = dim - (+today.slice(8, 10)) + 1;   // today counts: the tally has nothing from today yet
   const covered = monthCovered(ledger, today);
-  const approved = approvedHours(check, ledger);
+  const approved = approvedHours(check, ledger, statePlans, consumers);
   const starting = new Set((consumers || []).filter(c => String(c.status || '').toLowerCase() === 'starting').map(c => W.nameKey(c.name)));
   const used = new Map(), names = new Map();
   for (const x of Object.values((ledger && ledger.logs) || {})) {
@@ -142,13 +150,13 @@ export function hoursNow(check, ledger, consumers, today) {
 
 // What to send right now. input = { check, ledger, consumers, marks, nowMs }
 // Returns { due: [{ key, kind: 'monday'|'warn', step?, consumerName, pct, to: { phone10, text } | { missing } }], skipped: [...] }
-export function plan({ check, ledger, consumers = [], marks = {}, nowMs }) {
+export function plan({ check, ledger, consumers = [], marks = {}, nowMs, links = {}, statePlans = null }) {
   const out = { due: [], skipped: [] };
   const c = chi(nowMs), ym = c.date.slice(0, 7), week = weekOf(c.date);
   const monday = c.dow === 'Mon' && c.h >= MONDAY_HOUR;
   const cBy = new Map();
   for (const x of consumers) if (x && x.name) cBy.set(W.nameKey(x.name), x);
-  const HN = hoursNow(check, ledger, consumers, c.date);
+  const HN = hoursNow(check, ledger, consumers, c.date, statePlans);
   out.covered = HN.covered;
   for (const n of HN.noApproved) out.skipped.push({ name: n, why: 'no approved hours on file from WellSky' });
   if (!HN.covered) { out.skipped.push({ why: 'the WellSky emails do not cover every day of this month yet, so no hours texts (a missed week would give wrong numbers)' }); return out; }
@@ -158,7 +166,7 @@ export function plan({ check, ledger, consumers = [], marks = {}, nowMs }) {
     if (hub && /^(inactive|closed|ended|discharged)$/i.test(String(hub.status || ''))) { out.skipped.push({ name, why: 'consumer is not active' }); continue; }
     const phone10 = hub ? digits10(hub.phone) : '';
     const to = t => phone10 ? { phone10, text: t } : { missing: hub ? 'no phone on the consumer' : 'consumer not found in the hub' };
-    const R = { ...r, name };
+    const R = { ...r, name, link: hub && links[hub.id] ? 'hub.caringcds.com/my-month/?k=' + links[hub.id] : '' };
     // the highest step reached this month that has not been texted yet
     const step = [...STEPS].reverse().find(s => r.pct >= s);
     const sent = s => marks['warn|' + W.nameKey(r.name) + '|' + ym + '|' + s];
@@ -188,7 +196,7 @@ export function createUnitsTexts(deps) {
     const live = cfgRow.value && cfgRow.value.live === true;
     // force (tests and checks) only skips the clock while practicing: real texts always keep the hours
     if ((!force || live) && (c.h < START_HOUR || c.h >= END_HOUR)) return { ok: true, skipped: 'outside 9am to 6pm Central', live };
-    const s = Object.fromEntries((await q('select data_key, data_value from agency_data where agency_id=$1 and data_key = any($2)', [AGENCY_ID, ['wellskyCheck', 'consumers', MARKS, LEDGER]]))
+    const s = Object.fromEntries((await q('select data_key, data_value from agency_data where agency_id=$1 and data_key = any($2)', [AGENCY_ID, ['wellskyCheck', 'consumers', MARKS, LEDGER, 'myMonthLinks', 'statePlans']]))
       .map(r => [r.data_key, r.data_value]));
     const check = s.wellskyCheck || {};
     const L = check.analytics && check.analytics.authLogs;
@@ -200,7 +208,7 @@ export function createUnitsTexts(deps) {
     const marks = (s[MARKS] && s[MARKS].sent) || {};
     const consumers = Array.isArray(s.consumers) ? s.consumers : Object.values(s.consumers || {});
     if (t - Date.parse(L.at) > FRESH_HOURS * 36e5) return { ok: false, error: 'The newest WellSky care log email is from ' + String(L.at).slice(0, 10) + ', too old to text hours from', live };
-    const P = plan({ check, ledger, consumers, marks, nowMs: t });
+    const P = plan({ check, ledger, consumers, marks, nowMs: t, links: s.myMonthLinks || {}, statePlans: s.statePlans || null });
     if (!P.covered) return { ok: true, live, skipped: 'This month is not fully in the tally yet (the WellSky emails must cover every day from the 1st). Hours texts start next month.' };
     const sum = { ok: true, live, due: P.due.length, sent: 0, practice: 0, missing: 0, failed: 0 };
     const at = new Date(t).toISOString();
