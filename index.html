@@ -972,7 +972,25 @@ table.fut-one td, table.fut-one .lt-n { position:static; box-shadow:none !import
     </div>
     <div id="login_error" style="display:none;color:var(--danger);font-size:12px;margin-bottom:12px;padding:8px 12px;background:#fdedec;border-radius:6px"></div>
     <button id="login_btn" class="btn btn-primary" style="width:100%;justify-content:center;padding:11px;font-size:14px" onclick="signIn()">Sign In</button>
-    <div style="font-size:11px;color:var(--gray-600);margin-top:14px;text-align:center">Contact your administrator to create or reset your account</div>
+    <div style="font-size:12px;margin-top:14px;text-align:center"><a href="#" onclick="sendPasswordLink();return false" style="color:var(--primary);font-weight:600">Forgot your password, or setting it for the first time?</a></div>
+    <div id="login_note" style="display:none;font-size:12px;margin-top:10px;padding:8px 12px;background:#e7f5ee;color:#1f7a4d;border-radius:6px"></div>
+  </div>
+  <!-- 2026-12-11: choose a password after an invite or reset link (Krystal could not get in: invites signed you in once, with no way to set a password) -->
+  <div id="setpw_box" style="display:none;background:white;border-radius:12px;padding:40px 44px;width:400px;max-width:95vw;box-shadow:0 20px 60px rgba(0,0,0,0.4)">
+    <div style="text-align:center;margin-bottom:22px">
+      <div style="font-size:20px;font-weight:700;color:var(--primary);font-family:'Poppins',sans-serif">Choose your password</div>
+      <div id="setpw_who" style="font-size:13px;color:var(--gray-600);margin-top:6px"></div>
+    </div>
+    <div class="form-group" style="margin-bottom:12px">
+      <label>New password (at least 8 characters)</label>
+      <input type="password" id="setpw_1" autocomplete="new-password" style="width:100%;font-size:14px;padding:10px 12px">
+    </div>
+    <div class="form-group" style="margin-bottom:18px">
+      <label>Type it again</label>
+      <input type="password" id="setpw_2" autocomplete="new-password" style="width:100%;font-size:14px;padding:10px 12px" onkeydown="if(event.key==='Enter')savePassword()">
+    </div>
+    <div id="setpw_error" style="display:none;color:var(--danger);font-size:12px;margin-bottom:12px;padding:8px 12px;background:#fdedec;border-radius:6px"></div>
+    <button id="setpw_btn" class="btn btn-primary" style="width:100%;justify-content:center;padding:11px;font-size:14px" onclick="savePassword()">Save password and sign in</button>
   </div>
   <div id="login_loading" style="display:none;color:rgba(255,255,255,0.8);margin-top:20px;font-size:14px">Loading your data…</div>
 </div>
@@ -5160,10 +5178,14 @@ function _saveError(msg) {
 // AUTH + INIT
 // ============================================================
 async function initApp_boot() {
+  // An invite or password-reset link lands here with "type=invite" or "type=recovery" in the address
+  // (read it before the Supabase client clears the address). Those people choose a password first.
+  const _linkType = (new URLSearchParams(String(location.hash || '').replace(/^#/, ''))).get('type') || '';
   _db = window.supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
 
   // Check for existing session (page refresh while logged in)
   const { data: { session } } = await _db.auth.getSession();
+  if (session && (_linkType === 'invite' || _linkType === 'recovery')) { _showSetPassword(session.user); return; }
   if (session) {
     document.getElementById('login_loading').style.display = 'block';
     await _loadAllData();
@@ -5195,6 +5217,42 @@ async function signIn() {
     return;
   }
 
+  document.getElementById('login_loading').style.display = 'block';
+  await _loadAllData();
+  document.getElementById('loginOverlay').style.display = 'none';
+  _afterLoad(data.user);
+}
+
+// Password help (2026-12-11). Sends the person a link to their own email; the link brings them back to
+// "Choose your password". It never says whether an email has an account.
+async function sendPasswordLink() {
+  const email = document.getElementById('login_email').value.trim();
+  const errEl = document.getElementById('login_error'), note = document.getElementById('login_note');
+  errEl.style.display = 'none'; note.style.display = 'none';
+  if (!email) { errEl.textContent = 'Type your email above first, then tap the link again.'; errEl.style.display = 'block'; return; }
+  const { error } = await _db.auth.resetPasswordForEmail(email, { redirectTo: location.origin + location.pathname });
+  if (error) { errEl.textContent = error.message; errEl.style.display = 'block'; return; }
+  note.textContent = 'If ' + email + ' has a Hub account, a link to set your password is on its way. Check your inbox and spam folder.';
+  note.style.display = 'block';
+}
+
+function _showSetPassword(user) {
+  document.querySelector('#loginOverlay > div').style.display = 'none';
+  document.getElementById('setpw_box').style.display = 'block';
+  document.getElementById('setpw_who').textContent = user && user.email ? 'For ' + user.email : '';
+  setTimeout(() => { const f = document.getElementById('setpw_1'); if (f) f.focus(); }, 50);
+}
+
+async function savePassword() {
+  const a = document.getElementById('setpw_1').value, b = document.getElementById('setpw_2').value;
+  const errEl = document.getElementById('setpw_error'), btn = document.getElementById('setpw_btn');
+  errEl.style.display = 'none';
+  if (a.length < 8) { errEl.textContent = 'Use at least 8 characters.'; errEl.style.display = 'block'; return; }
+  if (a !== b) { errEl.textContent = 'The two passwords do not match.'; errEl.style.display = 'block'; return; }
+  btn.textContent = 'Saving…'; btn.disabled = true;
+  const { data, error } = await _db.auth.updateUser({ password: a });
+  if (error) { errEl.textContent = error.message; errEl.style.display = 'block'; btn.textContent = 'Save password and sign in'; btn.disabled = false; return; }
+  document.getElementById('setpw_box').style.display = 'none';
   document.getElementById('login_loading').style.display = 'block';
   await _loadAllData();
   document.getElementById('loginOverlay').style.display = 'none';
