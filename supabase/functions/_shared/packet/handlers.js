@@ -561,6 +561,10 @@ export function createPacket(h) {
         await ensurePacket(pool.id, 'office', who4);
         // Someone already on file: fill in what we did not have, never overwrite.
         if (who4) await q('update cds_packets set consumer_name = coalesce(consumer_name, $2) where pool_id=$1', [pool.id, who4]);
+        // The application reads the consumer from its answers, and hides the box when the office named them
+        // (2026-12-07: an attendant was stuck at "add your consumer name" with nowhere to type it).
+        if (who4) await q(`update cds_packets set answers = answers || jsonb_build_object('consumer_name', consumer_name, 'has_consumer', 'yes')
+          where pool_id=$1 and coalesce(answers->>'consumer_name','') = '' and consumer_name is not null`, [pool.id]);
         if (mail && !pool.email) await q('update attendant_pool set email=$2 where id=$1', [pool.id, mail]);
       }
       // GoHighLevel: a failure is said out loud on the hub, and Save again tries again.

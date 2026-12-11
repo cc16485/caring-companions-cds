@@ -72,6 +72,15 @@ const a3 = await S('packetStartFromLead', { name: 'Jordan Ellis', phone: '417555
 ok(a3.repeat && (await pg.query('select consumer_name from cds_packets where pool_id=$1', [a3.pool_id])).rows[0].consumer_name === 'Ruth Ellis', 'never overwrites what they told us');
 ok((await outbox()).length === before, 'still nothing sent');
 
+// Someone already on the caregiver list (no application yet): the consumer goes into their answers too, so the
+// application never asks for a consumer name it has no box for (2026-12-07).
+await pg.query(`insert into attendant_pool (agency_id, source, status, background_ok, show_anonymously, first_name, last_name, phone)
+  values ('caring-companions-cds', 'directory', 'new', true, false, 'Casey', 'Reed', '(417) 555-0133')`);
+const a6 = await S('packetStartFromLead', { name: 'Casey Reed', phone: '4175550133', consumer: 'Lou Park' });
+const k6 = (await pg.query('select consumer_name, answers from cds_packets where pool_id=$1', [a6.pool_id])).rows[0];
+ok(a6.repeat && k6.consumer_name === 'Lou Park' && k6.answers.consumer_name === 'Lou Park' && k6.answers.has_consumer === 'yes', 'list caregiver gets the consumer in their answers');
+ok((await pg.query('select answers from cds_packets where pool_id=$1', [a3.pool_id])).rows[0].answers.consumer_name === 'Ruth Ellis', 'an answer they gave is still never overwritten');
+
 // GoHighLevel down: saved anyway, and said out loud.
 const realUpsert = match.deps.ghl.upsert;
 match.deps.ghl.upsert = async () => { throw new Error('GoHighLevel 503: down'); };
