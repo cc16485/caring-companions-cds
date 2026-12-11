@@ -6,7 +6,8 @@
 //  - T1019 is billed in 15-minute units. Add the minutes, divide by 15, keep whole units (no rounding up).
 //  - One line may cover a date range inside ONE calendar month, never two months.
 //  - Each month all State Plan CDS units (T1019 U2) are billed before waiver CDS (T1019 U6).
-//  - FMS (T2040 U6) is 1 unit a month, only when at least 1 unit of waiver CDS was delivered that month.
+//  - FMS (T2040 U6) is 1 unit a month, on the 2nd, when at least 1 unit of waiver CDS was delivered that month
+//    or there was a case management contact that month (HCBS Manual 3.55).
 //  - Case management (T2024 U6) is 1 unit a month, with the monthly contact written down.
 //  - Supplies (T2028 U6), equipment (T2029 U6), home changes (S5165 U6) are billed at cost, after approval.
 //  - A diagnosis code (field 21) is required on every claim. Place of service 12 = home.
@@ -327,17 +328,27 @@ function block(c, ym, mFrom, mTo, recs, logs, hist, work, hospital, limit, uncov
   // FMS and case management: once a month, billed with the claim that reaches the month's end
   const monthDone = mTo === monthEnd(ym);
   const monthU6 = Math.max(0, already.units - (auth['PC - CDS'] || 0)) + u6;
-  if (auth['FMS']) {
+  const cmDay = auth['CM'] ? ((work.cm || {})[c.id] || {})[ym] : null;
+  // Already on a live eMOMED claim this month (claims with day lines): do not offer it twice.
+  const onClaim = code => already.claims.some(cl => !isAdjustment(cl) && cl.status !== 'replaced' && Array.isArray(cl.lines) && cl.lines.some(l => l.code === code));
+  const fmsBilled = !!auth['FMS'] && monthDone && onClaim('T2040');
+  const cmBilled = !!auth['CM'] && monthDone && onClaim('T2024');
+  if (fmsBilled) notes.push('FMS for ' + niceMonth(ym) + ' is already on a claim in eMOMED.');
+  if (cmBilled) notes.push('Case management for ' + niceMonth(ym) + ' is already on a claim in eMOMED.');
+  // FMS (2026-12-10): billable in a month with waiver personal care OR a case management contact.
+  // HCBS Manual 3.55: "When CM is added to the care plan without the need for additional Personal Care,
+  // Financial Management will also be required." One date only (the 2nd): a month range is denied (M53 / EOB 258).
+  if (auth['FMS'] && !fmsBilled) {
     if (!monthDone) notes.push('FMS is billed once for ' + niceMonth(ym) + ', on the claim that runs to the end of the month.');
-    else if (monthU6 < 1) notes.push('FMS cannot be billed for ' + niceMonth(ym) + ': no waiver CDS unit was delivered.');
-    else add('FMS', 1, { from: ym + '-01', to: monthEnd(ym) });
+    else if (monthU6 < 1 && !cmDay) notes.push('FMS cannot be billed for ' + niceMonth(ym) + ': no waiver CDS unit and no case management contact that month.');
+    else add('FMS', 1, { from: ym + '-02', to: ym + '-02' });
   }
-  if (auth['CM']) {
-    const cmDay = ((work.cm || {})[c.id] || {})[ym];
+  if (auth['CM'] && !cmBilled) {
     if (!monthDone) notes.push('Case management is billed once for ' + niceMonth(ym) + ', on the claim that runs to the end of the month.');
     // A missing contact holds back only the case management line, never the personal care (2026-11-17).
     else if (!cmDay) notes.push('Case management (T2024) for ' + niceMonth(ym) + ' is not on this claim: write down that month\'s contact date to bill it.');
-    else add('CM', 1, { from: ym + '-01', to: monthEnd(ym) });
+    // One date only, the contact day: a month range is denied (M53 / EOB 258), found 12-01.
+    else add('CM', 1, { from: cmDay, to: cmDay });
   }
   for (const b of (work.buys || []).filter(x => x.consumerId === c.id && x.month === ym)) {
     if (!auth[b.svc]) { stops.push(SERVICES[b.svc].label + ' bought but not on their authorization for ' + niceMonth(ym) + '.'); continue; }

@@ -97,18 +97,27 @@ const many = []; for (let d = 1; d <= 30; d++) many.push(log('Doe, Jan', '2026-1
 W = C.buildWorksheet({ from: '2026-11-01', to: '2026-11-30', consumers: consumers.slice(0, 1), auths, logs: many, coverage: [{ from: '2026-11-01', to: '2026-11-30' }], claims: [], work, now: new Date(2026, 11, 2) });
 let b = W.blocks[0];
 eq(b.lines.filter(l => l.code === 'T1019').map(l => l.mod + ' ' + l.units), ['U2 590', 'U6 70'], '590 State Plan, then 70 waiver');
-ok(b.lines.some(l => l.code === 'T2040' && l.units === 1 && l.from === '2026-11-01' && l.to === '2026-11-30'), 'FMS 1 for the month once waiver CDS was delivered');
+ok(b.lines.some(l => l.code === 'T2040' && l.units === 1 && l.from === '2026-11-02' && l.to === '2026-11-02'), 'FMS 1 for the month once waiver CDS was delivered, one date (the 2nd)');
 ok(!b.stops.length && !b.lines.some(l => l.code === 'T2024') && b.notes.some(s => /write down that month's contact date/.test(s)), 'no contact date: case management left off and said; the personal care still bills');
 W = C.buildWorksheet({ from: '2026-11-01', to: '2026-11-30', consumers: consumers.slice(0, 1), auths, logs: many, coverage: [{ from: '2026-11-01', to: '2026-11-30' }], claims: [], work: Object.assign({}, work, { cm: { a: { '2026-11': '2026-11-12' } } }), now: new Date(2026, 11, 2) });
 b = W.blocks[0];
-ok(b.lines.some(l => l.code === 'T2024'), 'case management billed once its contact is saved');
+ok(b.lines.some(l => l.code === 'T2024' && l.from === '2026-11-12' && l.to === '2026-11-12'), 'case management billed once its contact is saved, on the contact day');
 eq(b.stops, [], 'ready');
 const lots = []; for (let d = 1; d <= 30; d++) lots.push(log('Doe, Jan', '2026-11-' + String(d).padStart(2, '0'), '06:00', '12:00'));   // 720 units
 W = C.buildWorksheet({ from: '2026-11-01', to: '2026-11-30', consumers: consumers.slice(0, 1), auths, logs: lots, coverage: [{ from: '2026-11-01', to: '2026-11-30' }], claims: [], work, now: new Date(2026, 11, 2) });
 ok(W.blocks[0].notes.some(n => /54 units .* over the authorization/.test(n)), 'units over both authorizations are named, not billed');
 // FMS not billed with no waiver unit
 W = C.buildWorksheet({ from: '2026-11-01', to: '2026-11-30', consumers: consumers.slice(0, 1), auths, logs: logs.slice(0, 2), coverage: [{ from: '2026-11-01', to: '2026-11-30' }], claims: [], work, now: new Date(2026, 11, 2) });
-ok(!W.blocks[0].lines.some(l => l.code === 'T2040') && W.blocks[0].notes.some(n => /FMS cannot be billed/.test(n)), 'no waiver unit, no FMS');
+ok(!W.blocks[0].lines.some(l => l.code === 'T2040') && W.blocks[0].notes.some(n => /FMS cannot be billed/.test(n)), 'no waiver unit and no case management contact, no FMS');
+// FMS with a case management contact and no waiver unit (2026-12-10, HCBS Manual 3.55)
+const workCm = Object.assign({}, work, { cm: { a: { '2026-11': '2026-11-03' } } });
+W = C.buildWorksheet({ from: '2026-11-01', to: '2026-11-30', consumers: consumers.slice(0, 1), auths, logs: logs.slice(0, 2), coverage: [{ from: '2026-11-01', to: '2026-11-30' }], claims: [], work: workCm, now: new Date(2026, 11, 2) });
+ok(W.blocks[0].lines.some(l => l.code === 'T2040' && l.from === '2026-11-02') && W.blocks[0].lines.some(l => l.code === 'T2024' && l.from === '2026-11-03'), 'case management contact, no waiver unit: FMS and CM both bill');
+// FMS and CM already on an eMOMED claim (with lines): not offered again
+const fmsDone = [{ icn: '4926000000091', dcn: consumers[0].dcn, status: 'to be paid', billed: 157.89, paid: 157.89, first: '2026-11-02', last: '2026-11-02', lines: [{ code: 'T2040', units: 1, from: '2026-11-02', to: '2026-11-02' }] },
+                 { icn: '4926000000092', dcn: consumers[0].dcn, status: 'to be paid', billed: 38.17, paid: 38.17, first: '2026-11-03', last: '2026-11-03', lines: [{ code: 'T2024', units: 1, from: '2026-11-03', to: '2026-11-03' }] }];
+W = C.buildWorksheet({ from: '2026-11-01', to: '2026-11-30', consumers: consumers.slice(0, 1), auths, logs: logs.slice(0, 2), coverage: [{ from: '2026-11-01', to: '2026-11-30' }], claims: fmsDone, work: workCm, now: new Date(2026, 11, 2) });
+ok(!W.blocks[0].lines.some(l => l.code === 'T2040' || l.code === 'T2024') && W.blocks[0].notes.some(n => /FMS for November 2026 is already on a claim/.test(n)), 'FMS and CM already billed: left off and said');
 
 // already billed in eMOMED
 const billed = [{ icn: '4926000000001', dcn: '11111111', status: 'paid', billed: 52.3, paid: 52.3, first: '2026-11-16', last: '2026-11-16' },
